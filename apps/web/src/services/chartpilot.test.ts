@@ -41,3 +41,28 @@ test('market classes and unsupported symbols', () => {
   assert.equal(alertMarketClass('NVDA'), 'stocks');
   assert.equal(alertMarketClass('SOL'), 'crypto');
 });
+
+import { chartPilotCryptoSource, chartPilotOrigin, scannerTimeframeFromMessage } from './chartpilot.js';
+
+test('crypto routing: Binance, then Coinbase, then the DEX pool via GeckoTerminal, else none', () => {
+  assert.deepEqual(chartPilotCryptoSource('BINANCE:SOLUSDT', null), { symbol: 'SOLUSDT', venue: 'Binance' });
+  assert.deepEqual(chartPilotCryptoSource('COINBASE:AEROUSD', null), { symbol: 'COINBASE:AERO-USD', venue: 'Coinbase' });
+  assert.deepEqual(chartPilotCryptoSource('COINBASE:BTCUSDC', null), { symbol: 'COINBASE:BTC-USDC', venue: 'Coinbase' });
+  const dex = { chainId: 'solana', pairAddress: 'Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE' };
+  assert.deepEqual(chartPilotCryptoSource(null, dex), { symbol: 'GT:solana_Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE', venue: 'GeckoTerminal' });
+  assert.deepEqual(chartPilotCryptoSource('GATE:PONSUSDT', { chainId: 'ethereum', pairAddress: '0xabc' }), { symbol: 'GT:eth_0xabc', venue: 'GeckoTerminal' });
+  assert.equal(chartPilotCryptoSource('BINANCE:XUSDT.P', null), null);
+  assert.equal(chartPilotCryptoSource('KRAKEN:XUSD', { chainId: 'base', pairAddress: '0x1', pairIsDust: true }), null);
+  assert.equal(chartPilotCryptoSource(null, null), null);
+});
+
+test('iframe messages are validated before the timeframe bar follows them', () => {
+  assert.equal(scannerTimeframeFromMessage({ type: 'chartpilot:interval', interval: '8h' }), '8h');
+  assert.equal(scannerTimeframeFromMessage({ type: 'chartpilot:interval', interval: '1m' }), '1m');
+  assert.equal(scannerTimeframeFromMessage({ type: 'chartpilot:interval', interval: null }), null);
+  assert.equal(scannerTimeframeFromMessage({ type: 'chartpilot:interval', interval: '15m' }), null);
+  assert.equal(scannerTimeframeFromMessage({ type: 'other', interval: '4h' }), null);
+  assert.equal(scannerTimeframeFromMessage('4h'), null);
+  assert.equal(chartPilotOrigin('/chart', 'https://scanner.relayhub.no/?asset=BTC'), 'https://scanner.relayhub.no');
+  assert.equal(chartPilotOrigin('https://charts.example/chart', 'https://scanner.relayhub.no/'), 'https://charts.example');
+});

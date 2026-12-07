@@ -149,6 +149,7 @@ export const AssetDeepDiveView: React.FC<AssetDeepDiveViewProps> = ({
   const [activeInfoTab, setActiveInfoTab] = useState<InfoTab>('ai');
   const [chartTab, setChartTab] = useState<'chart' | 'pinescript'>('chart');
   const [linksOpen, setLinksOpen] = useState(false);
+  const [chartPilotVenue, setChartPilotVenue] = useState<string | null>(null);
   const linksButtonRef = useRef<HTMLButtonElement>(null);
   const linksMenuRef = useRef<HTMLDivElement>(null);
   useOutsideDismiss(linksOpen, () => setLinksOpen(false), [linksButtonRef, linksMenuRef]);
@@ -323,8 +324,8 @@ export const AssetDeepDiveView: React.FC<AssetDeepDiveViewProps> = ({
             why the Money Line is missing instead of leaving the user guessing.
             ('dex-fallback' keeps its own DEX candle labelling inside
             CryptoMarketOnlyView, so it gets no such marker.) */}
-        {data.dataAvailability === 'aggregated-price-only' && <UnverifiedCandlesBadge language={language} />}
-        <CryptoMarketOnlyView data={data} timeframe={timeframe} onBack={onBack} onRefresh={loadData} loading={loading} onTimeframeChange={onTimeframeChange} />
+        {data.dataAvailability === 'aggregated-price-only' && <UnverifiedCandlesBadge language={language} chartPilotVenue={chartPilotVenue ?? undefined} />}
+        <CryptoMarketOnlyView data={data} timeframe={timeframe} onBack={onBack} onRefresh={loadData} loading={loading} onTimeframeChange={onTimeframeChange} onChartPilotChange={source => setChartPilotVenue(source?.venue ?? null)} />
       </div>
     );
   }
@@ -565,6 +566,7 @@ export const AssetDeepDiveView: React.FC<AssetDeepDiveViewProps> = ({
       <div className="mb-5">
         <AssetChart
           candles={data?.candles || []}
+          dex={data?.dexMarket ? { pairAddress: data.dexMarket.pairAddress, chainId: data.dexMarket.chainId, pairIsDust: data.dexMarket.pairIsDust } : null}
           symbol={symbol}
           marketClass={marketClass || data?.info?.marketClass}
           assetQuoteCurrency={data?.info?.quoteCurrency}

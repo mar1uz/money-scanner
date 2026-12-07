@@ -14,9 +14,14 @@ import type { Language } from '../i18n.js';
  * mechanism the asset page uses for its own bilingual strings) so the wording
  * ships with the marker. Uses the pill styling already used for asset badges.
  */
-export const UnverifiedCandlesBadge: React.FC<{ language: Language }> = ({ language }) => {
+export const UnverifiedCandlesBadge: React.FC<{ language: Language; chartPilotVenue?: string }> = ({ language, chartPilotVenue }) => {
   const label = language === 'en' ? 'Indexed · no verified candles' : 'Indexat · fără lumânări verificate';
-  const detail = language === 'en'
+  // With a ChartPilot chart below, Money Line is drawn from that feed; only the scanner score lacks verified candles.
+  const detail = chartPilotVenue
+    ? (language === 'en'
+      ? `Aggregated price (CoinGecko / CoinPaprika). The chart and Money Line below come from ChartPilot (${chartPilotVenue}); the scanner score has no exchange-verified candles yet.`
+      : `Preț agregat (CoinGecko / CoinPaprika). Graficul și Money Line de mai jos vin din ChartPilot (${chartPilotVenue}); scorul scanerului nu are încă lumânări verificate de bursă.`)
+    : language === 'en'
     ? 'Real aggregated price (CoinGecko / CoinPaprika), no exchange-verified candles — that is why Money Line and flips are missing. This is not a data outage.'
     : 'Preț real din agregator (CoinGecko / CoinPaprika), fără lumânări verificate de bursă — de aceea Money Line și flipurile lipsesc. Nu este o pană de date.';
 

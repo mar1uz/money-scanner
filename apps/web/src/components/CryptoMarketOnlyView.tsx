@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import type { ChartPilotSource } from '../services/chartpilot.js';
 import { ArrowLeft, ExternalLink, RefreshCw, Info } from 'lucide-react';
 import type { AssetDetailResponse } from '../types.js';
 import type { Candle, Timeframe } from '../types.js';
@@ -58,7 +59,10 @@ export const CryptoMarketOnlyView: React.FC<{
   data: AssetDetailResponse; timeframe: Timeframe; onBack: () => void; onRefresh: () => void; loading?: boolean;
   onTimeframeChange?: (tf: Timeframe) => void;
   chartResolver?: CoinChartMarketResolver;
-}> = ({ data, timeframe, onBack, onRefresh, loading, onTimeframeChange, chartResolver }) => {
+  onChartPilotChange?: (source: ChartPilotSource | null) => void;
+}> = ({ data, timeframe, onBack, onRefresh, loading, onTimeframeChange, chartResolver, onChartPilotChange }) => {
+  // ChartPilot draws Money Line from its own feed; the 'unavailable' note only applies to the fallback chart.
+  const [chartPilot, setChartPilot] = useState<ChartPilotSource | null>(null);
   const { info, quote } = data;
   const { language } = useLanguage();
   const cryptoFundamentals = useCryptoFundamentals();
@@ -154,6 +158,8 @@ export const CryptoMarketOnlyView: React.FC<{
       timeframe={timeframe}
       language={language}
       resolver={chartResolver}
+      onTimeframeChange={onTimeframeChange}
+      onChartPilotChange={source => { setChartPilot(source); onChartPilotChange?.(source); }}
       dex={dex ? { pairAddress: dex.pairAddress, chainId: dex.chainId, pairIsDust: dex.pairIsDust } : null}
       fallbackTitle={showDexCandles
         ? (dex!.candleSource === 'CoinGecko' ? `Grafic preț agregat · ${timeframe.toUpperCase()}` : `Grafic OHLCV DEX · ${timeframe.toUpperCase()}`)
@@ -179,11 +185,11 @@ export const CryptoMarketOnlyView: React.FC<{
       </dl>
       <p className="mt-4 truncate font-mono text-[10px] text-slate-500" title={dex.contractAddress}>Contract: {dex.contractAddress}</p>
     </div>}
-    <div className={`flex gap-3 rounded-xl border p-4 text-sm ${data.activeSignal ? 'border-cyan-500/20 bg-cyan-500/5 text-cyan-100' : 'border-amber-500/20 bg-amber-500/5 text-amber-100'}`}><Info className="mt-0.5 h-5 w-5 shrink-0" /><p>{data.activeSignal
+    {(data.activeSignal || !chartPilot) && <div className={`flex gap-3 rounded-xl border p-4 text-sm ${data.activeSignal ? 'border-cyan-500/20 bg-cyan-500/5 text-cyan-100' : 'border-amber-500/20 bg-amber-500/5 text-amber-100'}`}><Info className="mt-0.5 h-5 w-5 shrink-0" /><p>{data.activeSignal
       ? `Money Line ${timeframe.toUpperCase()} calculat din ${data.candles.filter(c => c.isClosed).length} lumânări DEX închise: ${data.activeSignal.tier}, scor ${data.activeSignal.score}.`
       : dex?.candles?.length
         ? `Graficul DEX este disponibil, dar Money Line necesită minimum ${minCandles} lumânări închise. Sunt disponibile ${data.candles.filter(c => c.isClosed).length} pentru ${timeframe.toUpperCase()}; nu afișăm un semnal incomplet.`
-        : 'Money Line indisponibil: nu avem lumânări OHLCV verificate. Nu calculăm semnale sau flipuri din simple puncte de preț.'}</p></div>
+        : 'Money Line indisponibil: nu avem lumânări OHLCV verificate. Nu calculăm semnale sau flipuri din simple puncte de preț.'}</p></div>}
     {data.businessQuality && <BusinessQualityAssetCard businessQuality={data.businessQuality} language={language} />}
     <a href={sourceUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 text-sm text-cyan-300">Deschide {info.name} pe {quote.source}<ExternalLink className="h-4 w-4" /></a>
   </section>;

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { fetchChartMarket } from '../services/api.js';
-import { binancePair } from '../services/chartpilot.js';
+import { chartPilotCryptoSource, type ChartPilotSource } from '../services/chartpilot.js';
 import type { Timeframe } from '../types.js';
 import { ChartPilotEmbed } from './ChartPilotEmbed.js';
 
@@ -15,8 +15,8 @@ export interface CoinChartDexInfo {
 }
 
 /** Coin page chart: ChartPilot (with the Money Line cloud and score) when the
- * server resolves a Binance spot pair, otherwise the caller's own fallback
- * chart (DEX OHLCV / aggregated price). The TradingView widget and the
+ * server resolves a Binance or Coinbase market, or the primary DEX pool via
+ * GeckoTerminal; the caller's own fallback chart is the last resort. The TradingView widget and the
  * GeckoTerminal embed are gone; TradingView stays one click away as a link. */
 export const CoinPageChart: React.FC<{
   symbol: string;
@@ -24,35 +24,50 @@ export const CoinPageChart: React.FC<{
   coinGeckoId?: string;
   timeframe: Timeframe;
   language: string;
-  /** Kept for API compatibility with callers; DEX pools now use the fallback chart. */
+  /** Primary DEX pool: charted through ChartPilot's GeckoTerminal feed when no Binance/Coinbase market exists. */
   dex?: CoinChartDexInfo | null;
+  onTimeframeChange?: (tf: Timeframe) => void;
+  /** Reports the ChartPilot source in use (null = the caller's fallback chart). */
+  onChartPilotChange?: (source: ChartPilotSource | null) => void;
   fallbackTitle: string;
   fallbackSubtitle: string;
   fallback: React.ReactNode;
   resolver?: CoinChartMarketResolver;
-}> = ({ symbol, marketClass, coinGeckoId, timeframe, fallbackTitle, fallbackSubtitle, fallback, resolver }) => {
-  const [resolution, setResolution] = useState<{ mode: CoinChartMode; pair: string | null }>({ mode: 'loading', pair: null });
+}> = ({ symbol, marketClass, coinGeckoId, timeframe, dex, fallbackTitle, fallbackSubtitle, fallback, resolver, onTimeframeChange, onChartPilotChange }) => {
+  const [resolution, setResolution] = useState<{ mode: CoinChartMode; source: ChartPilotSource | null }>({ mode: 'loading', source: null });
+  const dexKey = dex && !dex.pairIsDust ? `${dex.chainId}:${dex.pairAddress}` : '';
 
   useEffect(() => {
     if (marketClass !== 'crypto') {
-      setResolution({ mode: 'fallback', pair: null });
+      setResolution({ mode: 'fallback', source: null });
       return;
     }
     let cancelled = false;
-    setResolution({ mode: 'loading', pair: null });
+    setResolution({ mode: 'loading', source: null });
     (resolver || fetchChartMarket)(symbol, marketClass, coinGeckoId)
       .then(result => {
         if (cancelled) return;
-        const pair = binancePair(result.tvSymbol);
-        setResolution(pair ? { mode: 'chartpilot', pair } : { mode: 'fallback', pair: null });
+        const source = chartPilotCryptoSource(result.tvSymbol, dex);
+        setResolution(source ? { mode: 'chartpilot', source } : { mode: 'fallback', source: null });
       })
-      .catch(() => { if (!cancelled) setResolution({ mode: 'fallback', pair: null }); });
+      .catch(() => {
+        if (cancelled) return;
+        const source = chartPilotCryptoSource(null, dex);
+        setResolution(source ? { mode: 'chartpilot', source } : { mode: 'fallback', source: null });
+      });
     return () => { cancelled = true; };
-  }, [symbol, marketClass, coinGeckoId, resolver]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [symbol, marketClass, coinGeckoId, resolver, dexKey]);
 
-  if (resolution.mode === 'chartpilot' && resolution.pair) {
-    return <ChartPilotEmbed symbol={symbol} marketClass="crypto" chartSymbol={resolution.pair} timeframe={timeframe} showPriceAlerts={false}
-      title={`${resolution.pair} · ${timeframe.toUpperCase()}`} heightClass="h-[420px] sm:h-[520px]" />;
+  useEffect(() => {
+    if (resolution.mode !== 'loading') onChartPilotChange?.(resolution.source);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolution.mode, resolution.source?.symbol]);
+
+  if (resolution.mode === 'chartpilot' && resolution.source) {
+    const label = resolution.source.venue === 'GeckoTerminal' ? `${symbol.toUpperCase()} · DEX` : resolution.source.symbol.replace(/^COINBASE:/, '');
+    return <ChartPilotEmbed symbol={symbol} marketClass="crypto" chartSymbol={resolution.source.symbol} venue={resolution.source.venue} timeframe={timeframe}
+      onTimeframeChange={onTimeframeChange} showPriceAlerts={false} title={label} heightClass="h-[420px] sm:h-[520px]" />;
   }
 
   return <div className="rounded-[30px] border border-white/10 bg-[var(--t-surface)] p-5 sm:p-6">
