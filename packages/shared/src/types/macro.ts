@@ -56,7 +56,7 @@ export interface USAEconomicStatus {
     corePceYoY: number; // e.g. 2.6
     ppiYoY: number; // e.g. 2.2
     targetInflation: number; // 2.0
-    status: 'Cooling' | 'Sticky' | 'Elevated' | 'Target Met';
+    status: 'Cooling' | 'Sticky' | 'Elevated' | 'Target Met' | 'Unavailable';
   };
   monetaryPolicy: {
     fedFundsRateRange: string; // "5.25% - 5.50%"

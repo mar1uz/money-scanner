@@ -29,3 +29,23 @@ test('macro series history: validates ids and returns trimmed numeric points', a
     });
   } finally { globalThis.fetch = realFetch; }
 });
+
+import { yearAgoValue } from './macro-routes.js';
+
+test('yearAgoValue: finds the observation a year earlier, never a neighbouring month', () => {
+  const pts = [{ observationDate: '2025-09-01', value: 100 }, { observationDate: '2025-11-01', value: 102 }, { observationDate: '2026-10-01', value: 105 }];
+  assert.equal(yearAgoValue(pts, '2026-11-01'), 102);
+  // 2025-10-01 is missing (FRED gap): no value rather than the 13-month-old September one
+  assert.equal(yearAgoValue(pts, '2026-10-01'), undefined);
+});
+
+test('blank FRED cells are skipped, not read as zero', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: any, init?: any) => String(input).includes('fredgraph.csv') ? new Response('observation_date,CPIAUCSL\n2026-08-01,334.1\n2026-09-01,\n2026-10-01,337.4\n') : realFetch(input, init)) as typeof fetch;
+  try {
+    await withServer(async base => {
+      const body = await (await fetch(`${base}/macro/series?ids=CPIAUCSL&years=1`)).json() as { series: Record<string, { points: { t: string; v: number }[] }> };
+      assert.deepEqual(body.series.CPIAUCSL.points.map(p => p.t), ['2026-08-01', '2026-10-01']);
+    });
+  } finally { globalThis.fetch = realFetch; }
+});
