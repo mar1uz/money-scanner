@@ -116,3 +116,58 @@ macroRouter.get('/macro/usa-status', async (_req, res) => {
   try { res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600'); res.json(await getLiveUSAEconomicStatus()); }
   catch (error) { res.status(503).json({ error: 'Datele macro oficiale sunt temporar indisponibile.', details: error instanceof Error ? error.message : 'Unknown error' }); }
 });
+
+// ---- History for charts ---------------------------------------------------
+// GET /api/macro/series?ids=DGS10,T10Y2Y&years=5
+// Returns the observation history of whitelisted FRED series (the same ones as
+// /macro/usa-status). Read-only, cached per series for 6 hours.
+export type MacroHistoryPoint = { t: string; v: number };
+export interface MacroSeriesHistory { id: string; unit: string; frequency: MacroObservation['frequency']; source: string; sourceUrl: string; points: MacroHistoryPoint[] }
+
+const historyCache = new Map<string, { at: number; points: MacroHistoryPoint[] }>();
+const historyInFlight = new Map<string, Promise<MacroHistoryPoint[] | null>>();
+const MAX_SERIES_PER_REQUEST = 12;
+
+export async function fetchFredHistory(seriesId: string): Promise<MacroHistoryPoint[] | null> {
+  const hit = historyCache.get(seriesId);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.points;
+  const running = historyInFlight.get(seriesId);
+  if (running) return running;
+  const job = (async () => {
+    try {
+      const response = await fetch(`${FRED_GRAPH_URL}${encodeURIComponent(seriesId)}`);
+      if (!response.ok) return hit?.points ?? null;
+      const points = (await response.text()).trim().split(/\r?\n/).slice(1)
+        .map(line => { const split = line.split(','); return { t: split[0], v: toNumber(split.slice(1).join(',')) }; })
+        .filter((point): point is MacroHistoryPoint => /^\d{4}-\d{2}-\d{2}$/.test(point.t) && point.v !== undefined);
+      if (!points.length) return hit?.points ?? null;
+      historyCache.set(seriesId, { at: Date.now(), points });
+      return points;
+    } catch { return hit?.points ?? null; }
+    finally { historyInFlight.delete(seriesId); }
+  })();
+  historyInFlight.set(seriesId, job);
+  return job;
+}
+
+macroRouter.get('/macro/series', async (req, res) => {
+  const ids = String(req.query.ids || '').split(',').map(id => id.trim().toUpperCase()).filter(Boolean);
+  const unique = [...new Set(ids)];
+  if (!unique.length) return res.status(400).json({ error: 'ids is required, e.g. ?ids=DGS10,T10Y2Y' });
+  if (unique.length > MAX_SERIES_PER_REQUEST) return res.status(400).json({ error: `At most ${MAX_SERIES_PER_REQUEST} series per request.` });
+  const unknown = unique.filter(id => !Object.prototype.hasOwnProperty.call(fredSeries, id));
+  if (unknown.length) return res.status(400).json({ error: `Unknown series: ${unknown.join(', ')}` });
+  const years = Math.min(60, Math.max(1, Math.floor(Number(req.query.years)) || 5));
+  const cutoff = new Date(); cutoff.setUTCFullYear(cutoff.getUTCFullYear() - years);
+  const cutoffIso = cutoff.toISOString().slice(0, 10);
+  const series: Record<string, MacroSeriesHistory> = {};
+  const unavailable: string[] = [];
+  await Promise.all(unique.map(async id => {
+    const all = await fetchFredHistory(id);
+    if (!all) { unavailable.push(id); return; }
+    const meta = fredSeries[id];
+    series[id] = { id, unit: meta.unit, frequency: meta.frequency, source: `Federal Reserve Bank of St. Louis (FRED) · ${id}`, sourceUrl: `${FRED_PAGE_URL}${id}`, points: all.filter(point => point.t >= cutoffIso) };
+  }));
+  res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+  res.json({ series, unavailable });
+});
