@@ -2,7 +2,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { AssetDetailResponse, Timeframe } from '../types.js';
 import { TRADING_360_ASSETS } from '@money-scanner/shared';
 import { fetchAssetDetail, fetchHistoricalCandles, triggerTestAlert } from '../services/api.js';
-import { InteractiveChart } from './InteractiveChart.js';
+import { MoneyLinePinePanel } from './InteractiveChart.js';
+import { AssetChart } from './AssetChart.js';
 import { useLanguage } from '../i18n.js';
 import { OnchainDataCard } from './OnchainDataCard.js';
 import { BusinessQualityAssetCard } from './BusinessQualityAssetCard.js';
@@ -13,7 +14,7 @@ import { AssetProfileOverviewCard } from './AssetProfileOverviewCard.js';
 import { CryptoMarketOnlyView } from './CryptoMarketOnlyView.js';
 import { UnverifiedCandlesBadge } from './UnverifiedCandlesBadge.js';
 import { AssetLoadFailureNotice, classifyAssetLoadFailure, type AssetLoadFailure } from './AssetLoadFailureNotice.js';
-import { AssetExternalLinks } from './AssetExternalLinks.js';
+import { AssetExternalLinks, tradingViewUrl } from './AssetExternalLinks.js';
 import { AskAiButton } from './AskAiButton.js';
 import { NarrativeTag } from './NarrativeTag.js';
 import { formatFlipAgeShort } from './flip-age.js';
@@ -146,7 +147,7 @@ export const AssetDeepDiveView: React.FC<AssetDeepDiveViewProps> = ({
   const [loadError, setLoadError] = useState<AssetLoadFailure | null>(null);
   const [alertSent, setAlertSent] = useState(false);
   const [activeInfoTab, setActiveInfoTab] = useState<InfoTab>('ai');
-  const [chartTab, setChartTab] = useState<'chart' | 'tv_embed' | 'pinescript'>('chart');
+  const [chartTab, setChartTab] = useState<'chart' | 'pinescript'>('chart');
   const [linksOpen, setLinksOpen] = useState(false);
   const linksButtonRef = useRef<HTMLButtonElement>(null);
   const linksMenuRef = useRef<HTMLDivElement>(null);
@@ -522,14 +523,16 @@ export const AssetDeepDiveView: React.FC<AssetDeepDiveViewProps> = ({
           {linksOpen && (
             <div ref={linksMenuRef} role="menu" className="overflow-hidden rounded-xl border border-[var(--t-line)] bg-[var(--t-surface)]">
               <AskAiButton variant="row" symbol={symbol} marketClass={resolvedMarketClass === 'stocks' ? 'stocks' : resolvedMarketClass === 'metals' ? 'metals' : 'crypto'} coinGeckoId={resolvedMarketClass === 'crypto' ? resolvedCoinGeckoId : undefined} />
-              <button
-                type="button"
-                onClick={() => setChartTab('tv_embed')}
+              <a
+                href={tradingViewUrl(symbol, resolvedMarketClass)}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setLinksOpen(false)}
                 className="flex h-11 w-full min-h-0 items-center justify-between border-b border-[var(--t-line)] bg-transparent px-3 text-left text-sm font-semibold text-[var(--t-text)]"
               >
-                <span>TradingView</span>
-                <span className="text-xs font-medium text-[var(--t-muted)]">tabul din grafic</span>
-              </button>
+                <span>{language === 'ro' ? 'Deschide în TradingView' : 'Open in TradingView'}</span>
+                <ExternalLink className="h-3.5 w-3.5 text-[var(--t-muted)]" />
+              </a>
               <button
                 type="button"
                 onClick={() => { setChartTab('pinescript'); setLinksOpen(false); }}
@@ -560,7 +563,7 @@ export const AssetDeepDiveView: React.FC<AssetDeepDiveViewProps> = ({
           ZONE 2 — Chart Full-Bleed
           ═══════════════════════════════════════════════════════════════════ */}
       <div className="mb-5">
-        <InteractiveChart
+        <AssetChart
           candles={data?.candles || []}
           symbol={symbol}
           marketClass={marketClass || data?.info?.marketClass}
@@ -572,9 +575,20 @@ export const AssetDeepDiveView: React.FC<AssetDeepDiveViewProps> = ({
           hasMoreHistory={hasMoreHistory}
           coinGeckoId={resolvedCoinGeckoId}
           coinGeckoUrl={resolvedMarketClass === 'crypto' ? coinGeckoUrl : undefined}
-          activeTab={chartTab}
-          onActiveTabChange={setChartTab}
         />
+        {chartTab === 'pinescript' && (
+          <div className="mt-3 relative">
+            <button
+              type="button"
+              onClick={() => setChartTab('chart')}
+              className="absolute right-3 top-3 z-10 rounded-lg px-2 text-slate-400 hover:text-white"
+              title={language === 'ro' ? 'Închide' : 'Close'}
+            >
+              ×
+            </button>
+            <MoneyLinePinePanel />
+          </div>
+        )}
       </div>
 
 

@@ -10,11 +10,26 @@ it('both More menus protect trigger and menu but dismiss outside pointers and Es
   assert.match(hook, /event\.key === 'Escape'/); assert.match(hook, /composedPath/);
   assert.match(hook, /removeEventListener\('pointerdown', pointer, true\)/);
 });
-it('Pine remains accessible in the asset More menu, TradingView replaces its chart-row action', () => {
-  const asset = read('./AssetDeepDiveView.tsx'); const chart = read('./InteractiveChart.tsx');
+it('Pine remains accessible in the asset More menu, TradingView is an external link next to the ChartPilot chart', () => {
+  const asset = read('./AssetDeepDiveView.tsx'); const chart = read('./InteractiveChart.tsx'); const embed = read('./ChartPilotEmbed.tsx');
   assert.match(asset, /setChartTab\('pinescript'\); setLinksOpen\(false\)/);
-  assert.match(asset, /Pine Script v6 Code/);
-  assert.doesNotMatch(chart, /onClick=\{\(\) => setActiveTab\('pinescript'\)\}/);
-  assert.match(chart, /href=\{tradingViewUrl\(symbol, marketClass\)\}/);
-  assert.match(chart, /<span>TradingView<\/span>/);
+  assert.match(chart, /Pine Script v6/);
+  assert.match(asset, /<MoneyLinePinePanel \/>/);
+  assert.match(asset, /<AssetChart\b/);
+  assert.doesNotMatch(asset, /setChartTab\('tv_embed'\)/);
+  assert.match(asset, /href=\{tradingViewUrl\(symbol, resolvedMarketClass\)\}/);
+  // the chart surface: ChartPilot iframe + "Deschide în TradingView" link, no TradingView/GeckoTerminal embeds
+  assert.match(embed, /<iframe/);
+  assert.match(embed, /href=\{tradingViewUrl\(symbol, marketClass\)\}/);
+  assert.match(embed, /Deschide în TradingView/);
+  for (const file of ['./InteractiveChart.tsx', './CoinPageChart.tsx', './ChartPilotEmbed.tsx']) {
+    const src = read(file);
+    assert.doesNotMatch(src, /TradingView\.widget|s3\.tradingview\.com\/tv\.js|geckoterminal\.com/, file);
+  }
+});
+it('Telegram price alerts live in their own component, used by both the embed and the native chart', () => {
+  const alerts = read('./PriceAlertControls.tsx');
+  assert.match(alerts, /createPriceAlert\(symbol, market, parsed, priceAlertDirection\)/);
+  assert.match(read('./ChartPilotEmbed.tsx'), /<PriceAlertControls /);
+  assert.match(read('./InteractiveChart.tsx'), /<PriceAlertControls /);
 });

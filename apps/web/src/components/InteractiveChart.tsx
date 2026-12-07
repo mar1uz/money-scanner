@@ -36,11 +36,11 @@ import {
   Split,
   ArrowUpCircle,
   ArrowDownCircle,
-  MoveVertical,
-  BellRing
+  MoveVertical
 } from 'lucide-react';
 import { useLanguage } from '../i18n.js';
-import { fetchChartMarket, fetchPriceAlerts, createPriceAlert, deletePriceAlert, type PriceAlertRule } from '../services/api.js';
+import { fetchChartMarket } from '../services/api.js';
+import { PriceAlertControls } from './PriceAlertControls.js';
 import { calculateMoneyLineCloud } from '@money-scanner/money-line/cloud-supertrend';
 
 interface InteractiveChartProps {
@@ -60,10 +60,6 @@ interface InteractiveChartProps {
       nav bar shows CoinGecko in place of the TradingView-extern tab, which
       moves up into the flip-info row. Desktop layout is unchanged. */
   coinGeckoUrl?: string;
-  /** Controlled tab state (optional). Lets the parent switch tabs from
-      outside (the flip-row TradingView extern button on mobile). */
-  activeTab?: 'chart' | 'tv_embed' | 'pinescript';
-  onActiveTabChange?: (tab: 'chart' | 'tv_embed' | 'pinescript') => void;
 }
 
 export type DrawingTool = 
@@ -109,14 +105,11 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   onLoadMoreHistory,
   isLoadingHistory = false,
   hasMoreHistory = true,
-  coinGeckoUrl,
-  activeTab: controlledActiveTab,
-  onActiveTabChange
+  coinGeckoUrl
 }) => {
   const { language } = useLanguage();
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const svgOverlayRef = useRef<SVGSVGElement>(null);
-  const tvWidgetContainerRef = useRef<HTMLDivElement>(null);
   const chartApiRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const preservedVisibleRangeRef = useRef<any>(null);
@@ -131,21 +124,12 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   isLoadingHistoryRef.current = isLoadingHistory;
   hasMoreHistoryRef.current = hasMoreHistory;
 
-  const [internalTab, setInternalTab] = useState<'chart' | 'tv_embed' | 'pinescript'>('chart');
-  const activeTab = controlledActiveTab ?? internalTab;
-  const setActiveTab = (tab: 'chart' | 'tv_embed' | 'pinescript') => {
-    setInternalTab(tab);
-    if (onActiveTabChange) onActiveTabChange(tab);
-  };
+  // Native fallback chart only: TradingView/GeckoTerminal embeds were replaced by ChartPilot.
+  const activeTab = 'chart' as const;
+
   const [activeInterval, setActiveInterval] = useState<string>(timeframe);
   const [showSma50, setShowSma50] = useState<boolean>(true);
   const [showSma200, setShowSma200] = useState<boolean>(true);
-  const [copiedPine, setCopiedPine] = useState(false);
-  const [priceAlerts, setPriceAlerts] = useState<PriceAlertRule[]>([]);
-  const [priceAlertPrice, setPriceAlertPrice] = useState('');
-  const [priceAlertDirection, setPriceAlertDirection] = useState<'above' | 'below'>('above');
-  const [priceAlertSaving, setPriceAlertSaving] = useState(false);
-  const [priceAlertError, setPriceAlertError] = useState('');
   const [latestState, setLatestState] = useState<{
     status: string;
     fastLine: number;
@@ -323,46 +307,6 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
   const quoteCurrency = tvResolution.status === 'resolved' && effectiveTvSymbol?.includes(':')
     ? (effectiveTvSymbol.match(/(?:USDT|USDC|USD)$/)?.[0] || assetQuoteCurrency || 'USDT')
     : assetQuoteCurrency || (isDominanceOrRatio ? '%' : (isStockOrMetal ? 'USD' : 'USDT'));
-  const normalizedAlertMarketClass: 'crypto' | 'stocks' | 'metals' =
-    marketClass === 'stocks' || marketClass === 'metals' || marketClass === 'crypto'
-      ? marketClass
-      : ['XAU', 'XAG', 'GOLD', 'SILVER', 'PLATINUM', 'PALLADIUM', 'COPPER'].includes(symbol.toUpperCase())
-        ? 'metals'
-        : isStockOrMetal ? 'stocks' : 'crypto';
-
-  useEffect(() => {
-    let cancelled = false;
-    fetchPriceAlerts(symbol, normalizedAlertMarketClass)
-      .then(result => { if (!cancelled) setPriceAlerts(result.rules.filter(rule => rule.isEnabled)); })
-      .catch(() => { if (!cancelled) setPriceAlerts([]); });
-    return () => { cancelled = true; };
-  }, [symbol, normalizedAlertMarketClass]);
-
-  const handleCreatePriceAlert = async () => {
-    const parsed = Number(String(priceAlertPrice).replace(',', '.'));
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      setPriceAlertError(language === 'ro' ? 'Introdu un preț valid.' : 'Enter a valid price.');
-      return;
-    }
-    setPriceAlertSaving(true);
-    setPriceAlertError('');
-    try {
-      const result = await createPriceAlert(symbol, normalizedAlertMarketClass, parsed, priceAlertDirection);
-      setPriceAlerts(prev => [...prev.filter(rule => rule.id !== result.rule.id), result.rule]);
-      setPriceAlertPrice('');
-    } catch (error) {
-      setPriceAlertError(error instanceof Error ? error.message : 'Nu am putut salva alerta de preț.');
-    } finally {
-      setPriceAlertSaving(false);
-    }
-  };
-
-  const handleDeletePriceAlert = async (id: string) => {
-    try {
-      await deletePriceAlert(id);
-      setPriceAlerts(prev => prev.filter(rule => rule.id !== id));
-    } catch {}
-  };
 
   // Keep Money Line telemetry available even when the official TradingView
   // chart is the active/default view.
@@ -683,65 +627,6 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     };
   }, [activeTab, candles, activeInterval, symbol, showSma50, showSma200]);
 
-  // 2. Official TradingView Embed Widget (when tv_embed tab is selected)
-  useEffect(() => {
-    if (activeTab !== 'tv_embed' || !tvWidgetContainerRef.current || !effectiveTvSymbol) {
-      return;
-    }
-
-    const container = tvWidgetContainerRef.current;
-    const uniqueId = `tv_chart_${symbol.replace(/[^a-zA-Z0-9]/g, '_')}_${Date.now()}`;
-    container.innerHTML = `<div id="${uniqueId}" style="height: 620px; width: 100%;"></div>`;
-
-    const tvInterval = activeInterval === '1h' ? '60' : (activeInterval === '4h' ? '240' : (activeInterval === '8h' ? '480' : (activeInterval === '1d' ? 'D' : (activeInterval === '1w' ? 'W' : 'M'))));
-
-    const initWidget = () => {
-      if ((window as any).TradingView) {
-        new (window as any).TradingView.widget({
-          autosize: true,
-          symbol: effectiveTvSymbol,
-          interval: tvInterval,
-          timezone: 'Etc/UTC',
-          theme: (document.documentElement.dataset.theme || 'dark').startsWith('l') ? 'light' : 'dark',
-          style: '1',
-          locale: language,
-          toolbar_bg: getComputedStyle(document.documentElement).getPropertyValue('--t-bg').trim() || '#0B0D10',
-          enable_publishing: false,
-          allow_symbol_change: true,
-          container_id: uniqueId,
-          withdateranges: true,
-          hide_side_toolbar: false,
-          hide_top_toolbar: false,
-          // The official iframe cannot load private Pine scripts. The exact
-          // MoneyLine Cloud is rendered in the native chart tab using the
-          // shared package implementation.
-          studies: ["MASimple@tv-basicstudies"],
-          studies_overrides: {
-            "moving average.length": 200,
-            "moving average.plot.color": "#FFC24B",
-            "moving average.plot.linewidth": 2
-          },
-          details: true,
-          hotlist: true,
-          calendar: true,
-          show_popup_button: true,
-          popup_width: "1000",
-          popup_height: "650"
-        });
-      }
-    };
-
-    if (!(window as any).TradingView) {
-      const script = document.createElement('script');
-      script.id = 'tradingview-widget-script';
-      script.src = 'https://s3.tradingview.com/tv.js';
-      script.async = true;
-      script.onload = initWidget;
-      document.body.appendChild(script);
-    } else {
-      initWidget();
-    }
-  }, [activeTab, symbol, activeInterval, effectiveTvSymbol, language]);
 
   // --- SVG Drawing Coordinate Projection Helpers ---
   const getCoordinatesForPoint = (timeIndex: number, price: number): { x: number; y: number } | null => {
@@ -1053,114 +938,7 @@ export const InteractiveChart: React.FC<InteractiveChartProps> = ({
     setCurrentStart(null);
   };
 
-  const handleCopyPineScript = () => {
-    navigator.clipboard.writeText(pineScriptCode);
-    setCopiedPine(true);
-    setTimeout(() => setCopiedPine(false), 3000);
-  };
 
-  const pineScriptCode = `//@version=5
-indicator("MoneyLine Cloud & Baselines v1", overlay=true, precision=2)
-
-// ==========================================
-// 1. Parametri Adaptabili Money Line Cloud
-// ==========================================
-get_cloud_params() =>
-    float f_fast = 2.0
-    float f_slow = 3.0
-    int atr_len = 10
-    
-    if timeframe.isminutes
-        if timeframe.multiplier == 60
-            f_fast  := 2.2
-            f_slow  := 3.0
-            atr_len := 12
-        else
-            f_fast  := 2.5
-            f_slow  := 3.5
-            atr_len := 10
-    else if timeframe.isdaily
-        f_fast  := 2.5
-        f_slow  := 3.5
-        atr_len := 10
-    else if timeframe.isweekly or timeframe.ismonthly
-        f_fast  := 2.8
-        f_slow  := 3.8
-        atr_len := 10
-        
-    [f_fast, f_slow, atr_len]
-
-[fastFactor, slowFactor, atrLen] = get_cloud_params()
-
-useAuto    = input.bool(true, title="Adaptare Automată Timeframe?", group="Money Line Cloud")
-manualAtr  = input.int(10, title="Manual: Lungime ATR", minval=1, group="Money Line Cloud")
-manualFast = input.float(2.0, title="Manual: Multiplicator Rapid", step=0.1, group="Money Line Cloud")
-manualSlow = input.float(3.0, title="Manual: Multiplicator Lent", step=0.1, group="Money Line Cloud")
-
-finalAtr   = useAuto ? atrLen : manualAtr
-finalFast  = useAuto ? fastFactor : manualFast
-finalSlow  = useAuto ? slowFactor : manualSlow
-
-// Calcul Supertrend
-[lineFast, dirFast] = ta.supertrend(finalFast, finalAtr)
-[lineSlow, dirSlow] = ta.supertrend(finalSlow, finalAtr)
-
-// Plotare Linii Nor
-plotFast = plot(lineFast, color=dirFast < 0 ? color.new(#3DDC97, 20) : color.new(#FF6B8A, 20), linewidth=1, title="Baza Nor (Fast)")
-plotSlow = plot(lineSlow, color=dirSlow < 0 ? color.new(#27B87A, 40) : color.new(#E84E70, 40), linewidth=1, style=plot.style_linebr, title="Margine Nor (Slow)")
-
-// Colorare Nor Dinamic
-cloudColor = (dirFast < 0 and dirSlow < 0) ? color.new(#3DDC97, 80) : 
-             (dirFast > 0 and dirSlow > 0) ? color.new(#FF6B8A, 80) : color.new(#64748b, 85)
-
-fill(plotFast, plotSlow, color=cloudColor, title="Money Line Cloud Fill")
-
-// Semnale BUY / SELL (Non-repainting pe închidere)
-buySignal  = ta.change(dirSlow) < 0
-sellSignal = ta.change(dirSlow) > 0
-
-plotshape(buySignal, title="Semnal BUY (Bull Flip)", style=shape.triangleup, location=location.belowbar, color=#3DDC97, size=size.small, text="BUY", textcolor=#3DDC97)
-plotshape(sellSignal, title="Semnal SELL (Bear Flip)", style=shape.triangledown, location=location.abovebar, color=#FF6B8A, size=size.small, text="SELL", textcolor=#FF6B8A)
-
-// ==========================================
-// 2. Medii Mobile: SMA 50 (Galben) & SMA 200 (Alb)
-// ==========================================
-showSma50  = input.bool(true, title="Afișează SMA 50 (Galben subțire)", group="Medii Mobile")
-lenSma50   = input.int(50, title="Lungime SMA 50", minval=1, group="Medii Mobile")
-colSma50   = input.color(#FFC24B, title="Culoare SMA 50", group="Medii Mobile")
-
-showSma200 = input.bool(true, title="Afișează SMA 200 (Alb gros)", group="Medii Mobile")
-lenSma200  = input.int(200, title="Lungime SMA 200", minval=1, group="Medii Mobile")
-colSma200  = input.color(#ffffff, title="Culoare SMA 200", group="Medii Mobile")
-
-sma50Val   = ta.sma(close, lenSma50)
-sma200Val  = ta.sma(close, lenSma200)
-
-plot(showSma50 ? sma50Val : na, color=colSma50, linewidth=1, title="SMA 50 (Galben Subțire)")
-plot(showSma200 ? sma200Val : na, color=colSma200, linewidth=3, title="SMA 200 (Alb Gros)")
-
-// ==========================================
-// 3. Linie Mică cu Pragul Exact de Flip
-// ==========================================
-showFlipLine = input.bool(true, title="Afișează Linie Prag Flip", group="Prag Flip")
-var line flipLine = na
-var label flipLbl = na
-
-if showFlipLine and barstate.islast
-    line.delete(flipLine)
-    label.delete(flipLbl)
-    string flipAction = dirSlow < 0 ? "SELL FLIP" : "BUY FLIP"
-    color flipCol = dirSlow < 0 ? #FF6B8A : #3DDC97
-    string flipText = "PRAG " + flipAction + ": $" + (lineSlow < 1 ? str.tostring(lineSlow, "#.####") : str.tostring(lineSlow, "#.##"))
-    flipLine := line.new(bar_index - 12, lineSlow, bar_index + 6, lineSlow, color=flipCol, width=2, style=line.style_dashed, extend=extend.none)
-    flipLbl  := label.new(bar_index + 6, lineSlow, flipText, color=color.new(flipCol, 20), textcolor=color.white, size=size.small, style=label.style_label_left)
-
-// ==========================================
-// 4. Alerte TradingView
-// ==========================================
-alertcondition(buySignal, title="MoneyLine Bullish Flip (BUY)", message="🚀 [MoneyLine] Bullish Flip confirmat pe {{ticker}} ({{interval}})! Preț: {{close}}")
-alertcondition(sellSignal, title="MoneyLine Bearish Flip (SELL)", message="⚠️ [MoneyLine] Bearish Flip confirmat pe {{ticker}} ({{interval}})! Preț: {{close}}")
-`;
 
   return (
     <div className="w-full bg-background-surface/90 rounded-[30px] p-4 border border-background-border shadow-2xl space-y-4">
@@ -1170,7 +948,7 @@ alertcondition(sellSignal, title="MoneyLine Bearish Flip (SELL)", message="⚠�
         <div className="flex items-center gap-2">
           <div className="flex w-full items-center max-w-full overflow-x-auto no-scrollbar bg-background-card/90 border border-background-border rounded-xl p-1 shadow-inner">
             <button
-              onClick={() => setActiveTab('chart')}
+              type="button"
               className={`flex flex-1 sm:flex-none justify-center items-center gap-1.5 px-2 sm:px-3.5 py-1.5 text-xs font-mono whitespace-nowrap rounded-lg transition-all ${
                 activeTab === 'chart'
                   ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold shadow-glow-emerald'
@@ -1237,46 +1015,7 @@ alertcondition(sellSignal, title="MoneyLine Bearish Flip (SELL)", message="⚠�
             <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-300">
               <span>Baza Nor (Fast): <strong className="text-emerald-400">${formatPrice(latestState?.fastLine)}</strong></span>
               {/* Price alert: set a target price on the resolved pair, Telegram message on hit */}
-              <span className="inline-flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setPriceAlertDirection(prev => prev === 'above' ? 'below' : 'above')}
-                  className="px-1.5 py-1 rounded-lg border text-[10px] font-bold bg-cyan-500/10 text-cyan-300 border-cyan-500/30 hover:bg-cyan-500/20 transition-all"
-                  title={language === 'ro' ? 'Comută direcția alertei (peste/sub țintă)' : 'Toggle alert direction (above/below target)'}
-                >
-                  {priceAlertDirection === 'above' ? '≥' : '≤'}
-                </button>
-                <input
-                  value={priceAlertPrice}
-                  onChange={event => setPriceAlertPrice(event.target.value)}
-                  placeholder={language === 'ro' ? 'Preț' : 'Price'}
-                  inputMode="decimal"
-                  className="w-20 px-2 py-1 rounded-lg border text-[10px] font-mono bg-white/[0.03] text-slate-200 border-white/[0.08] focus:border-cyan-500/50 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={handleCreatePriceAlert}
-                  disabled={priceAlertSaving}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-bold transition-all disabled:opacity-60 bg-cyan-500/10 text-cyan-300 border-cyan-500/30 hover:bg-cyan-500/20"
-                  title={priceAlertError || (language === 'ro' ? 'Setează alerta de preț pe Telegram' : 'Set the Telegram price alert')}
-                >
-                  <BellRing className={`w-3.5 h-3.5 ${priceAlertSaving ? 'animate-pulse' : ''}`} />
-                  <span>{language === 'ro' ? 'Alertă preț' : 'Price alert'}</span>
-                </button>
-              </span>
-              {priceAlerts.map(rule => (
-                <span key={rule.id} className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-mono bg-emerald-500/10 text-emerald-300 border-emerald-500/30">
-                  {rule.direction === 'above' ? '≥' : '≤'} {rule.targetPrice}
-                  <button
-                    type="button"
-                    onClick={() => handleDeletePriceAlert(rule.id)}
-                    className="text-slate-400 hover:text-rose-300 transition-colors"
-                    title={language === 'ro' ? 'Șterge alerta' : 'Delete alert'}
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
+              <PriceAlertControls symbol={symbol} marketClass={marketClass} />
               <span>Margine Nor (Slow): <strong className="text-slate-300">${formatPrice(latestState?.slowLine)}</strong></span>
 
               {/* SMA 50 Toggle & Status (Yellow, Thin 1.5px) */}
@@ -2211,125 +1950,158 @@ alertcondition(sellSignal, title="MoneyLine Bearish Flip (SELL)", message="⚠�
         </div>
       )}
 
-      {/* Main Tab: Official TradingView Pro Platform */}
-      {activeTab === 'tv_embed' && (
-        <div className="space-y-3">
-          {/* Top Real-Time MoneyLine & Indicators Status Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 bg-background-card/90 rounded-xl border border-background-border text-xs font-mono">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="font-bold text-slate-100 text-sm">{effectiveTvSymbol || symbol} ({activeInterval.toUpperCase()})</span>
-              <span className="px-2.5 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/40 text-[10px] font-bold shadow-glow-cyan">
-                Platforma Oficială TradingView v6
-              </span>
-              <span className="text-slate-400 text-[11px] hidden md:inline">
-                Cotație: <strong className="text-slate-200">${quoteCurrency}</strong>
-              </span>
-            </div>
-
-            {/* MoneyLine & SMA 200 Telemetry Badges */}
-            {latestState && (
-              <div className="flex flex-wrap items-center gap-3 text-[11px]">
-                <span className="flex items-center gap-1 text-emerald-400 font-bold">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                  Bază Nor: ${latestState.fastLine.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                </span>
-                <span className="flex items-center gap-1 text-emerald-300 font-bold">
-                  <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
-                  Margine Nor: ${latestState.slowLine.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                </span>
-                <span className={`flex items-center gap-2 px-2.5 py-1 rounded-md border font-bold ${
-                  latestState.nextFlip === 'BUY'
-                    ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/35'
-                    : 'bg-rose-500/10 text-rose-300 border-rose-500/35'
-                }`}>
-                  <span className={`w-8 h-0.5 ${latestState.nextFlip === 'BUY' ? 'bg-emerald-400' : 'bg-rose-400'}`}></span>
-                  PRAG ML EXACT · {latestState.nextFlip === 'BUY' ? '>' : '<'} ${formatFlipPrice(latestState.slowLine)} · {latestState.nextFlip} FLIP
-                </span>
-                <span className="flex items-center gap-1 text-amber-300 font-bold font-mono">
-                  <span className="w-2 h-0.5 rounded-full bg-amber-400"></span>
-                  SMA 50: ${formatPrice(latestState.sma50)}
-                </span>
-                <span className="flex items-center gap-1 text-white font-bold font-mono">
-                  <span className="w-2.5 h-1 rounded-full bg-white shadow-[0_0_6px_#fff]"></span>
-                  SMA 200: ${latestState.sma200.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                </span>
-                <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
-                  latestState.isAboveSma200
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                    : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                }`}>
-                  {latestState.isAboveSma200 ? '▲ Peste SMA 200' : '▼ Sub SMA 200'}
-                </span>
-              </div>
-            )}
-
-          </div>
-
-          {/* Official TradingView Container with Full Native Toolbars */}
-          <div className="w-full rounded-[30px] overflow-hidden bg-background-card border border-background-border shadow-2xl">
-            {effectiveTvSymbol ? (
-              <div ref={tvWidgetContainerRef} className="w-full h-[620px]" />
-            ) : (
-              <div className="w-full h-[620px] flex flex-col items-center justify-center gap-3 text-slate-400 font-mono text-sm px-6 text-center">
-                <BarChart2 className="w-8 h-8 text-slate-500" />
-                <span>Nu există un grafic TradingView pentru <strong className="text-slate-200">${symbol}</strong> pe exchange-urile majore (Binance, Bybit, OKX, Coinbase, Kraken).</span>
-                <span className="text-[11px] text-slate-500">Graficul MoneyLine Cloud din primul tab folosește datele reale ale assetului și rămâne disponibil.</span>
-              </div>
-            )}
-          </div>
-
-          {/* Guidance Banner */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-900/60 rounded-xl border border-slate-800 text-[11px] font-mono text-slate-400">
-            <div className="flex items-center gap-2 text-cyan-300">
-              <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
-              <span>
-                <strong>MoneyLine exact:</strong> folosește tabul „MoneyLine” pentru norul, pragul și semnalele calculate cu același motor ca alertele. Acest tab este graficul TradingView extern și nu poate încărca scripturi Pine private.
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Main Tab 3: Pine Script v6 Source Code */}
-      {activeTab === 'pinescript' && (
-        <div className="p-4 bg-background-card rounded-xl border border-background-border space-y-4 font-mono text-xs">
-          <div className="flex items-center justify-between">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <Zap className="w-4 h-4 text-emerald-400" />
-                <h3 className="font-bold text-slate-100 text-sm">MoneyLine Overlay Force v1 — Pine Script v6</h3>
-              </div>
-              <p className="text-slate-400 text-[11px]">
-                Scriptul exact cu adaptare automată a parametrilor (1H, 4H, 8H, 1D, 1W, 1M) și colorare nor.
-              </p>
-            </div>
-
-            <button
-              onClick={handleCopyPineScript}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-                copiedPine
-                  ? 'bg-emerald-500 text-slate-950 shadow-glow-emerald'
-                  : 'bg-gradient-to-r from-cyan-500 to-emerald-500 text-slate-950 hover:opacity-90 shadow-glow-cyan'
-              }`}
-            >
-              {copiedPine ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-              <span>{copiedPine ? 'COPIED TO CLIPBOARD!' : 'COPY PINE SCRIPT'}</span>
-            </button>
-          </div>
-
-          <div className="relative bg-[var(--t-surface-inset)] p-4 rounded-xl border border-[var(--t-line)] text-emerald-400/90 max-h-80 overflow-y-auto select-all">
-            <pre className="text-[11px] leading-relaxed whitespace-pre-wrap">{pineScriptCode}</pre>
-          </div>
-
-          <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800 text-[11px] text-slate-400 flex items-start gap-2">
-            <Info className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
-            <span>
-              <strong>Instrucțiuni:</strong> Deschide TradingView &gt; Click pe <em>Pine Editor</em> &gt; Lipește scriptul &gt; Click <em>Add to chart</em>.
-            </span>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
 
+
+const MONEY_LINE_PINE_SCRIPT = `//@version=5
+indicator("MoneyLine Cloud & Baselines v1", overlay=true, precision=2)
+
+// ==========================================
+// 1. Parametri Adaptabili Money Line Cloud
+// ==========================================
+get_cloud_params() =>
+    float f_fast = 2.0
+    float f_slow = 3.0
+    int atr_len = 10
+    
+    if timeframe.isminutes
+        if timeframe.multiplier == 60
+            f_fast  := 2.2
+            f_slow  := 3.0
+            atr_len := 12
+        else
+            f_fast  := 2.5
+            f_slow  := 3.5
+            atr_len := 10
+    else if timeframe.isdaily
+        f_fast  := 2.5
+        f_slow  := 3.5
+        atr_len := 10
+    else if timeframe.isweekly or timeframe.ismonthly
+        f_fast  := 2.8
+        f_slow  := 3.8
+        atr_len := 10
+        
+    [f_fast, f_slow, atr_len]
+
+[fastFactor, slowFactor, atrLen] = get_cloud_params()
+
+useAuto    = input.bool(true, title="Adaptare Automată Timeframe?", group="Money Line Cloud")
+manualAtr  = input.int(10, title="Manual: Lungime ATR", minval=1, group="Money Line Cloud")
+manualFast = input.float(2.0, title="Manual: Multiplicator Rapid", step=0.1, group="Money Line Cloud")
+manualSlow = input.float(3.0, title="Manual: Multiplicator Lent", step=0.1, group="Money Line Cloud")
+
+finalAtr   = useAuto ? atrLen : manualAtr
+finalFast  = useAuto ? fastFactor : manualFast
+finalSlow  = useAuto ? slowFactor : manualSlow
+
+// Calcul Supertrend
+[lineFast, dirFast] = ta.supertrend(finalFast, finalAtr)
+[lineSlow, dirSlow] = ta.supertrend(finalSlow, finalAtr)
+
+// Plotare Linii Nor
+plotFast = plot(lineFast, color=dirFast < 0 ? color.new(#3DDC97, 20) : color.new(#FF6B8A, 20), linewidth=1, title="Baza Nor (Fast)")
+plotSlow = plot(lineSlow, color=dirSlow < 0 ? color.new(#27B87A, 40) : color.new(#E84E70, 40), linewidth=1, style=plot.style_linebr, title="Margine Nor (Slow)")
+
+// Colorare Nor Dinamic
+cloudColor = (dirFast < 0 and dirSlow < 0) ? color.new(#3DDC97, 80) : 
+             (dirFast > 0 and dirSlow > 0) ? color.new(#FF6B8A, 80) : color.new(#64748b, 85)
+
+fill(plotFast, plotSlow, color=cloudColor, title="Money Line Cloud Fill")
+
+// Semnale BUY / SELL (Non-repainting pe închidere)
+buySignal  = ta.change(dirSlow) < 0
+sellSignal = ta.change(dirSlow) > 0
+
+plotshape(buySignal, title="Semnal BUY (Bull Flip)", style=shape.triangleup, location=location.belowbar, color=#3DDC97, size=size.small, text="BUY", textcolor=#3DDC97)
+plotshape(sellSignal, title="Semnal SELL (Bear Flip)", style=shape.triangledown, location=location.abovebar, color=#FF6B8A, size=size.small, text="SELL", textcolor=#FF6B8A)
+
+// ==========================================
+// 2. Medii Mobile: SMA 50 (Galben) & SMA 200 (Alb)
+// ==========================================
+showSma50  = input.bool(true, title="Afișează SMA 50 (Galben subțire)", group="Medii Mobile")
+lenSma50   = input.int(50, title="Lungime SMA 50", minval=1, group="Medii Mobile")
+colSma50   = input.color(#FFC24B, title="Culoare SMA 50", group="Medii Mobile")
+
+showSma200 = input.bool(true, title="Afișează SMA 200 (Alb gros)", group="Medii Mobile")
+lenSma200  = input.int(200, title="Lungime SMA 200", minval=1, group="Medii Mobile")
+colSma200  = input.color(#ffffff, title="Culoare SMA 200", group="Medii Mobile")
+
+sma50Val   = ta.sma(close, lenSma50)
+sma200Val  = ta.sma(close, lenSma200)
+
+plot(showSma50 ? sma50Val : na, color=colSma50, linewidth=1, title="SMA 50 (Galben Subțire)")
+plot(showSma200 ? sma200Val : na, color=colSma200, linewidth=3, title="SMA 200 (Alb Gros)")
+
+// ==========================================
+// 3. Linie Mică cu Pragul Exact de Flip
+// ==========================================
+showFlipLine = input.bool(true, title="Afișează Linie Prag Flip", group="Prag Flip")
+var line flipLine = na
+var label flipLbl = na
+
+if showFlipLine and barstate.islast
+    line.delete(flipLine)
+    label.delete(flipLbl)
+    string flipAction = dirSlow < 0 ? "SELL FLIP" : "BUY FLIP"
+    color flipCol = dirSlow < 0 ? #FF6B8A : #3DDC97
+    string flipText = "PRAG " + flipAction + ": $" + (lineSlow < 1 ? str.tostring(lineSlow, "#.####") : str.tostring(lineSlow, "#.##"))
+    flipLine := line.new(bar_index - 12, lineSlow, bar_index + 6, lineSlow, color=flipCol, width=2, style=line.style_dashed, extend=extend.none)
+    flipLbl  := label.new(bar_index + 6, lineSlow, flipText, color=color.new(flipCol, 20), textcolor=color.white, size=size.small, style=label.style_label_left)
+
+// ==========================================
+// 4. Alerte TradingView
+// ==========================================
+alertcondition(buySignal, title="MoneyLine Bullish Flip (BUY)", message="🚀 [MoneyLine] Bullish Flip confirmat pe {{ticker}} ({{interval}})! Preț: {{close}}")
+alertcondition(sellSignal, title="MoneyLine Bearish Flip (SELL)", message="⚠️ [MoneyLine] Bearish Flip confirmat pe {{ticker}} ({{interval}})! Preț: {{close}}")
+`;
+
+/** Money Line Pine Script source (copy into TradingView's Pine Editor). The chart itself lives in ChartPilot. */
+export const MoneyLinePinePanel: React.FC = () => {
+  const [copiedPine, setCopiedPine] = useState(false);
+  const handleCopyPineScript = () => {
+    navigator.clipboard.writeText(MONEY_LINE_PINE_SCRIPT);
+    setCopiedPine(true);
+    setTimeout(() => setCopiedPine(false), 3000);
+  };
+  return (
+    <div className="p-4 bg-background-card rounded-xl border border-background-border space-y-4 font-mono text-xs">
+      <div className="flex items-center justify-between">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <Zap className="w-4 h-4 text-emerald-400" />
+            <h3 className="font-bold text-slate-100 text-sm">MoneyLine Overlay Force v1 — Pine Script v6</h3>
+          </div>
+          <p className="text-slate-400 text-[11px]">
+            Scriptul exact cu adaptare automată a parametrilor (1H, 4H, 8H, 1D, 1W, 1M) și colorare nor.
+          </p>
+        </div>
+
+        <button
+          onClick={handleCopyPineScript}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+            copiedPine
+              ? 'bg-emerald-500 text-slate-950 shadow-glow-emerald'
+              : 'bg-gradient-to-r from-cyan-500 to-emerald-500 text-slate-950 hover:opacity-90 shadow-glow-cyan'
+          }`}
+        >
+          {copiedPine ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+          <span>{copiedPine ? 'COPIED TO CLIPBOARD!' : 'COPY PINE SCRIPT'}</span>
+        </button>
+      </div>
+
+      <div className="relative bg-[var(--t-surface-inset)] p-4 rounded-xl border border-[var(--t-line)] text-emerald-400/90 max-h-80 overflow-y-auto select-all">
+        <pre className="text-[11px] leading-relaxed whitespace-pre-wrap">{MONEY_LINE_PINE_SCRIPT}</pre>
+      </div>
+
+      <div className="p-3 bg-slate-900/60 rounded-lg border border-slate-800 text-[11px] text-slate-400 flex items-start gap-2">
+        <Info className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
+        <span>
+          <strong>Instrucțiuni:</strong> Deschide TradingView &gt; Click pe <em>Pine Editor</em> &gt; Lipește scriptul &gt; Click <em>Add to chart</em>.
+        </span>
+      </div>
+    </div>
+  );
+};

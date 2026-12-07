@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AssetDetailResponse, Timeframe } from '../types.js';
 import { TRADING_360_ASSETS } from '@money-scanner/shared';
 import { fetchAssetDetail, triggerTestAlert } from '../services/api.js';
-import { InteractiveChart } from './InteractiveChart.js';
+import { AssetChart } from './AssetChart.js';
 import { formatMarketCap, getMarketCapRank, resolveRankInput } from './AssetDeepDiveView.js';
 import {
   X,
@@ -198,7 +198,7 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
             </div>
 
             {/* Interactive Chart */}
-            <InteractiveChart
+            <AssetChart
               candles={data?.candles || []}
               symbol={symbol}
               marketClass={data?.info?.marketClass}
