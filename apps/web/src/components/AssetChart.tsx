@@ -17,6 +17,8 @@ export interface AssetChartProps {
   onLoadMoreHistory?: () => void | Promise<void>;
   isLoadingHistory?: boolean;
   hasMoreHistory?: boolean;
+  /** Show ChartPilotEmbed's own timeframe picker (the deep-dive header already has one). */
+  embedTimeframePicker?: boolean;
   resolver?: (symbol: string, marketClass?: string, coinGeckoId?: string) => Promise<{ tvSymbol: string | null }>;
 }
 
@@ -25,7 +27,7 @@ type Target = { mode: 'loading' } | { mode: 'chartpilot'; chartSymbol: string } 
 /** Asset chart: ChartPilot for stocks/metals and verified Binance crypto pairs, the
  * scanner's own Money Line chart for everything ChartPilot has no feed for
  * (DEX-only coins, dominance, yields). */
-export const AssetChart: React.FC<AssetChartProps> = ({ resolver, ...props }) => {
+export const AssetChart: React.FC<AssetChartProps> = ({ resolver, embedTimeframePicker = false, ...props }) => {
   const { symbol, marketClass, coinGeckoId } = props;
   const market = chartPilotMarket(symbol, marketClass);
   const [target, setTarget] = useState<Target>({ mode: 'loading' });
@@ -47,7 +49,7 @@ export const AssetChart: React.FC<AssetChartProps> = ({ resolver, ...props }) =>
 
   if (target.mode === 'chartpilot') {
     return <ChartPilotEmbed symbol={symbol} marketClass={marketClass} chartSymbol={target.chartSymbol} timeframe={props.timeframe}
-      onTimeframeChange={props.onTimeframeChange} coinGeckoUrl={props.coinGeckoUrl} />;
+      onTimeframeChange={embedTimeframePicker ? props.onTimeframeChange : undefined} coinGeckoUrl={props.coinGeckoUrl} />;
   }
   if (target.mode === 'loading') {
     return <div className="flex h-[480px] sm:h-[620px] w-full items-center justify-center rounded-[30px] border border-background-border bg-background-surface/90 text-xs font-mono text-slate-500">…</div>;

@@ -204,6 +204,7 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
               marketClass={data?.info?.marketClass}
               timeframe={activeTf}
               onTimeframeChange={setActiveTf}
+              embedTimeframePicker
             />
 
             {/* Technical Indicator Matrix */}
